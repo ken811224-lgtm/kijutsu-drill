@@ -1,5 +1,5 @@
 'use strict';
-const VER = '1.7.0';
+const VER = '1.7.1';
 const $ = s => document.querySelector(s), D = window.DRILL;
 const el = (t, o, ...c) => { const e = document.createElement(t); Object.assign(e, o || {}); e.append(...c); return e; };
 if (!D) { document.body.textContent = '問題データ.js が見つかりません。記述ドリル.html と同じフォルダに置いてください。'; throw new Error('no data'); }

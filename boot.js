@@ -34,7 +34,7 @@
   }
   AutoUpdate.start({ isBusy: inUse, onWaiting: () => { const s = document.querySelector('#saved'); if (s) s.title = '新しい版が届きました。［問題・履歴］に戻ると入れかわります'; } });
   const h = location.hash, c = read(h); if (h) history.replaceState(null, '', location.pathname);
-  if (c) start(c, true);
+  if (c) start(c, JSON.stringify(c) !== localStorage.getItem(K) || !load(KD));   // アイコン（つなぐリンク入り）で毎回開いても、つないであればすぐ開く
   else if (load(K)) start(load(K), false);
   else ask(h ? 'つなぐリンクが読めませんでした。もう一度開くか、下に貼り付けてください。' : 'はじめに 1 回だけ、自分用の「つなぐリンク」を開くか、下に貼り付けてください。');
 })();
