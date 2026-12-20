@@ -270,7 +270,7 @@ const Cad = (() => {
       return { t: st.tool, c: st.color, lw: 6, x: q.x - z / 2, y: (y === undefined ? q.y : y) - z / 2, w: z, h: z };
     }
     function shape(p, e) {
-      const a = d.p, t = st.tool, q = d.edge ? RULER.project(p, d.edge, d.lw) : sp(p, e);
+      const a = d.p, t = st.tool, q = d.edge ? along(s, p, d.edge, d.lw) : sp(p, e);
       if (t === 'pen' || t === 'hl') {
         const l = d.pts[d.pts.length - 1], r = d.edge ? q : p; if (Math.hypot(r.x - l[0], r.y - l[1]) > 2 / scale(s)) d.pts.push([R(r.x), R(r.y)]);
         let pts = d.pts; if (t === 'hl' && !d.edge) { const dx = Math.abs(p.x - a.x), dy = Math.abs(p.y - a.y); if (dy < Math.max(25, dx * .12)) pts = [[a.x, a.y], [R(p.x), a.y]]; else if (dx < Math.max(25, dy * .12)) pts = [[a.x, a.y], [a.x, R(p.y)]]; }
@@ -284,13 +284,13 @@ const Cad = (() => {
     }
     const partAt = p => marks(s).slice().reverse().find(m => m.t === 'part' && K[m.k].side && hit(m, p, 12 / scale(s))) || null;
     c.oncontextmenu = e => e.preventDefault();
-    c.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); wheelZoom(s, e); } else if (RS === s && RULER.wheel(at(e), e.deltaY, e.shiftKey, scale(s))) { e.preventDefault(); draw(s); } }, { passive: false });
+    c.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); wheelZoom(s, e); } else if (turnRuler(s, at(e), e)) e.preventDefault(); }, { passive: false });
     c.ondblclick = e => { if (locked() || st.tool !== 'sel') return; const m = pick(s, at(e)); if (!m) return; if (m.t === 'part') openForm(s, m, false); else if (m.s !== undefined) openText(s, m.x, m.y, m); };
     c.onpointerdown = e => {
       const had = !!TX; closeText(); const p = at(e), sc = scale(s), t = st.tool; last = { s, p };
       if (e.button || space || locked()) { if (e.button > 2) return; e.preventDefault(); d = { k: 'pan', x: e.clientX, y: e.clientY, l: scr(2).scrollLeft, t: scr(2).scrollTop }; c.setPointerCapture(e.pointerId); return; }
       let edge = null;
-      if (RS === s) { if (/line|dash|arrow|pen|hl/.test(t)) edge = RULER.snap(p, sc); const h = edge ? null : RULER.hit(p, sc); if (h) { RULER.startDrag(p, h); d = { k: 'ruler' }; c.setPointerCapture(e.pointerId); return; } }
+      if (aim(s)) { if (/line|dash|arrow|pen|hl/.test(t)) edge = RULER.snap(p, sc); const h = edge ? null : RULER.hit(p, sc); if (h) { RULER.startDrag(p, h); d = { k: 'ruler' }; c.setPointerCapture(e.pointerId); return; } }
       if (t === 'sel') {
         const h = sel.length === 1 && marks(s).includes(sel[0]) && handles(sel[0]).findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) * sc < 10);
         if (typeof h === 'number' && h >= 0) d = { k: 'size', m: sel[0], h };
@@ -307,7 +307,7 @@ const Cad = (() => {
       else if (isPart(t)) { e.preventDefault(); const m = place(s, p, e, t); if (t === 'yaku') m.yk = yaku.yk; put(s, m); return; }
       else if (/ring|dot|cross/.test(t)) { const m = stamp(p, e); snap(s); if (t === 'cross') cut(s, m.x + m.w / 2, m.y + m.h / 2); marks(s).push(m); touch(); draw(s); return; }
       else {
-        const lw = (t === 'hl' ? 45 : 6) * st.thick, free = t === 'pen' || t === 'hl', q = edge ? RULER.project(p, edge, lw) : free ? { x: R(p.x), y: R(p.y) } : sp(p, e);
+        const lw = (t === 'hl' ? 45 : 6) * st.thick, free = t === 'pen' || t === 'hl', q = edge ? along(s, p, edge, lw) : free ? { x: R(p.x), y: R(p.y) } : sp(p, e);
         d = { k: 'draw', p: q, edge, lw, pts: [[q.x, q.y]], from: /^arc/.test(t) ? partAt(p) : null }; ghost = null; shape(p, e);
       }
       if (d) c.setPointerCapture(e.pointerId);
@@ -320,7 +320,7 @@ const Cad = (() => {
         if (g || ghost) { ghost = g ? { s, m: g } : null; draw(s); } return;
       }
       if (d.k === 'pan') { scr(2).scrollLeft = d.l - (e.clientX - d.x); scr(2).scrollTop = d.t - (e.clientY - d.y); }
-      else if (d.k === 'ruler') { RULER.moveDrag(p, e.shiftKey); draw(s); }
+      else if (d.k === 'ruler') dragRuler(s, p, e.shiftKey);
       else if (d.k === 'erase') rub(p);
       else if (d.k === 'band') { band = { s, x: Math.min(p.x, d.p.x), y: Math.min(p.y, d.p.y), w: Math.abs(p.x - d.p.x), h: Math.abs(p.y - d.p.y) }; draw(s); }
       else if (d.k === 'size') { if (!d.sn) { snap(s); d.sn = true; } handles(d.m)[d.h].set(sp(p, e)); touch(); draw(s); }
@@ -332,7 +332,7 @@ const Cad = (() => {
     };
     c.onpointerup = c.onpointercancel = e => {
       if (!d) return; const o = d; d = null;
-      if (o.k === 'ruler') RULER.endDrag();
+      if (o.k === 'ruler') { RULER.endDrag(); drawRuler(); }
       if (o.k === 'band') { if (band && band.w * scale(s) > 4) { const b = band, a = marks(s).filter(m => { const q = boxOf(m); return q.x >= b.x && q.y >= b.y && q.x + q.w <= b.x + b.w && q.y + q.h <= b.y + b.h; }); sel = e.shiftKey ? [...new Set([...sel, ...a])] : a; } band = null; draw(s); }
       if (o.k === 'draw' && s.tmp) { const m = s.tmp, b = boxOf(m); s.tmp = null; if (m.t === 'pen' || Math.max(b.w, b.h) * scale(s) > 4) { snap(s); if (m.ds && m.y1 === m.y2) cut(s, Math.min(m.x1, m.x2), m.y1); marks(s).push(m); touch(); } draw(s); }
     };

@@ -1,5 +1,5 @@
 'use strict';
-const VER = '1.7.1';
+const VER = '1.7.2';
 const $ = s => document.querySelector(s), D = window.DRILL;
 const el = (t, o, ...c) => { const e = document.createElement(t); Object.assign(e, o || {}); e.append(...c); return e; };
 if (!D) { document.body.textContent = '問題データ.js が見つかりません。記述ドリル.html と同じフォルダに置いてください。'; throw new Error('no data'); }
@@ -203,15 +203,47 @@ function drawTools() {
     el('button', { title: 'Ctrl＋Z', onclick: () => back(UNDO, REDO) }, '↶ 元に戻す'),
     el('button', { title: 'Ctrl＋Y（やり直す）', onclick: () => back(REDO, UNDO) }, '↷'));
 }
+/* 定規は画面（①か②の枠）に固定する。スクロールしても動かず、ページの境目もまたげる
+   RS＝出している枠 p と、枠の左上から数えた真ん中 x・y、長さ len、幅 h（どれも画面の点） */
 function ruler(p) {
   const same = RULER.on && RS && RS.p === p; RULER.on = false; RS = null;
-  if (!same) {
-    let best = null, bv = 0;   // いちばん大きく見えているページに出す
-    const seenPart = s => { const a = s.el.getBoundingClientRect(), b = scr(s.p).getBoundingClientRect(); return [Math.max(a.top, b.top), Math.min(a.bottom, b.bottom), a.top]; };
-    for (const s of SURF) if (s.p === p && SET.open.includes(p)) { const [t, u] = seenPart(s); if (u - t > bv) { bv = u - t; best = s; } }
-    if (best) { const [t, u, top] = seenPart(best); RS = best; RULER.on = true; RULER.place(best.W, best.H); RULER.y = ((t + u) / 2 - top) / scale(best); }
+  const s = SURF.find(s => s.p === p && s.el.clientWidth), v = scr(p);
+  if (!same && s && SET.open.includes(p)) {
+    const w = Math.min(s.el.clientWidth, v.clientWidth), k = w / s.W;
+    RULER.place(s.W, s.H); RULER.on = true;
+    RS = { p, x: w / 2, y: v.clientHeight / 2, len: Math.max(120, Math.min(RULER.len * k + 113, v.clientWidth - 60)), h: Math.max(40, RULER.h * k) };   // 113 点＝約 3cm 長く
   }
   drawTools(); Cad.bar(); redrawAll();
+}
+// 定規を、そのページの点に直す。出していなければ false
+function aim(s) {
+  if (!RULER.on || !RS || RS.p !== s.p) return false;
+  const k = scale(s), a = s.el.getBoundingClientRect(), b = scr(s.p).getBoundingClientRect();
+  RULER.x = (RS.x + b.left - a.left) / k; RULER.y = (RS.y + b.top - a.top) / k; RULER.len = RS.len / k; RULER.h = RS.h / k; return true;
+}
+const along = (s, p, edge, lw) => { aim(s); return RULER.project(p, edge, lw); };
+function dragRuler(s, p, shift) {
+  if (!aim(s)) return; RULER.moveDrag(RULER.drag.mode === 'rot' && RS.left ? { x: 2 * RULER.x - p.x, y: 2 * RULER.y - p.y } : p, shift);
+  const k = scale(s), a = s.el.getBoundingClientRect(), b = scr(s.p).getBoundingClientRect();
+  RS.x = RULER.x * k + a.left - b.left; RS.y = RULER.y * k + a.top - b.top; drawRuler();
+}
+function turnRuler(s, p, e) { if (!aim(s) || !RULER.wheel(p, e.deltaY, e.shiftKey, scale(s))) return false; drawRuler(); return true; }
+// 回す丸はふだん右の端。枠の外に出るときは左の端に付ける
+RULER.rotPt = function (sc) { return this.toImg((RS && RS.left ? -1 : 1) * (this.len / 2 + 16 / sc), 0); };
+const RC = el('canvas', { id: 'rul' });
+function drawRuler() {
+  const s = RULER.on && RS && SURF.find(s => s.p === RS.p && s.el.clientWidth); if (!s) { RC.remove(); return; }
+  const v = scr(RS.p), pane = $('#p' + RS.p), a = v.getBoundingClientRect(), b = pane.getBoundingClientRect(), w = v.clientWidth, h = v.clientHeight, r = Math.min(devicePixelRatio || 1, 2), k = scale(s);
+  RS.x = Math.min(w - 20, Math.max(20, RS.x)); RS.y = Math.min(h - 20, Math.max(20, RS.y));   // 枠の外へ行って見失わないように
+  if (RC.parentNode !== pane) pane.append(RC);
+  RC.style.cssText = 'left:' + (a.left - b.left) + 'px;top:' + (a.top - b.top) + 'px;width:' + w + 'px;height:' + h + 'px'; RC.width = Math.round(w * r); RC.height = Math.round(h * r);
+  const g = RC.getContext('2d'); g.setTransform(r * k, 0, 0, r * k, 0, 0);
+  RULER.x = RS.x / k; RULER.y = RS.y / k; RULER.len = RS.len / k; RULER.h = RS.h / k;
+  if (!RULER.drag) {
+    const e = s.el.getBoundingClientRect(), x0 = Math.max(0, e.left - a.left) + 8, x1 = Math.min(w, e.right - a.left) - 8, inn = q => q.x * k > x0 && q.x * k < x1 && q.y * k > 8 && q.y * k < h - 8;
+    RS.left = false; if (!inn(RULER.rotPt(k))) { RS.left = true; if (!inn(RULER.rotPt(k))) RS.left = false; }
+  }
+  RULER.draw(g, k);
 }
 const base = s => s.p === 2 ? 1.5 : 1;   // 構成用紙は点が細かいので太め
 const widthOf = s => (tool === 'hl' ? 30 : 5) * thick * base(s);
@@ -260,10 +292,9 @@ function draw(s) {
   if (s.tmp) drawMark(g, s.tmp);
   if (SEL && SEL.s === s) { const b = boxOf(SEL.m), u = 5 / scale(s); g.setLineDash([2 * u, u]); g.lineWidth = u / 3; g.strokeStyle = '#1d4ed8'; g.strokeRect(b.x - u, b.y - u, b.w + 2 * u, b.h + 2 * u); g.setLineDash([]); }
   if (s.p === 2) Cad.over(g, s);
-  if (RS === s) RULER.draw(g, scale(s));
   s.c.style.cursor = s.p === 2 ? Cad.cursor() : locked() || tool === 'sel' ? 'grab' : tool === 'erase' ? MarkTools.ERASER_CURSOR : /text/.test(tool) ? 'text' : 'crosshair';
 }
-function redrawAll() { SURF.forEach(draw); }
+function redrawAll() { SURF.forEach(draw); drawRuler(); }
 function move(m, dx, dy) {
   if (m.pts) m.pts = m.pts.map(p => [p[0] + dx, p[1] + dy]);
   else if ('x1' in m) { m.x1 += dx; m.x2 += dx; m.y1 += dy; m.y2 += dy; }
@@ -293,13 +324,13 @@ function bind(s) {
     } else s.tmp = { t: tool, c: colorNow(), lw: st.lw, f: fill ? 1 : 0, x: R(Math.min(a.x, p.x)), y: R(Math.min(a.y, p.y)), w: R(Math.abs(p.x - a.x)), h: R(Math.abs(p.y - a.y)) };
     draw(s);
   }
-  c.addEventListener('wheel', e => { if (RS === s && !e.ctrlKey && RULER.wheel(at(e), e.deltaY, e.shiftKey, scale(s))) { e.preventDefault(); draw(s); } }, { passive: false });
+  c.addEventListener('wheel', e => { if (!e.ctrlKey && turnRuler(s, at(e), e)) e.preventDefault(); }, { passive: false });
   c.addEventListener('dblclick', e => { if (locked() || tool !== 'sel') return; const m = hitMark(s, at(e)); if (m && m.s !== undefined) openText(s, m.x, m.y, m); });
   c.onpointerdown = e => {
     if (e.button) return;
     const had = !!TX; closeText();
     const p = at(e), sc = scale(s); let edge = null;
-    if (!locked() && RS === s) {
+    if (!locked() && aim(s)) {
       if (tool !== 'sel' && tool !== 'erase' && !/text|dot|cross/.test(tool)) edge = RULER.snap(p, sc);
       const h = edge ? null : RULER.hit(p, sc);
       if (h) { RULER.startDrag(p, h); st = { k: 'ruler' }; c.setPointerCapture(e.pointerId); return; }
@@ -312,21 +343,21 @@ function bind(s) {
     else if (tool === 'dot' || tool === 'cross') {
       const z = (tool === 'dot' ? 26 : 44) * base(s) * (thick < 1 ? .7 : thick > 1 ? 1.5 : 1);
       snap(s); marks(s).push({ t: tool, c: colorNow(), lw: widthOf(s), x: R(p.x - z / 2), y: R(p.y - z / 2), w: z, h: z }); touch(); draw(s); return;
-    } else { const lw = widthOf(s), q = edge ? RULER.project(p, edge, lw) : p; st = { k: 'draw', p: q, edge, lw, pts: [[R(q.x), R(q.y)]] }; preview(q, e.shiftKey); }
+    } else { const lw = widthOf(s), q = edge ? along(s, p, edge, lw) : p; st = { k: 'draw', p: q, edge, lw, pts: [[R(q.x), R(q.y)]] }; preview(q, e.shiftKey); }
     c.setPointerCapture(e.pointerId);
   };
   c.onpointermove = e => {
     if (!st) return; const p = at(e);
-    if (st.k === 'ruler') { RULER.moveDrag(p, e.shiftKey); draw(s); }
+    if (st.k === 'ruler') dragRuler(s, p, e.shiftKey);
     else if (st.k === 'pan') { scr(s.p).scrollLeft = st.l - (e.clientX - st.x); scr(s.p).scrollTop = st.t - (e.clientY - st.y); }
     else if (st.k === 'erase') rub(p);
     else if (st.k === 'move') {
       if (st.first) { if (Math.hypot(p.x - st.p.x, p.y - st.p.y) * scale(s) < 3) return; snap(s); st.first = false; }
       move(st.m, p.x - st.p.x, p.y - st.p.y); st.p = p; touch(); draw(s);
-    } else preview(st.edge ? RULER.project(p, st.edge, st.lw) : p, e.shiftKey);
+    } else preview(st.edge ? along(s, p, st.edge, st.lw) : p, e.shiftKey);
   };
   c.onpointerup = c.onpointercancel = () => {
-    if (st && st.k === 'ruler') RULER.endDrag();
+    if (st && st.k === 'ruler') { RULER.endDrag(); drawRuler(); }
     if (st && st.k === 'draw' && s.tmp) {
       const m = s.tmp, b = boxOf(m); s.tmp = null;
       if (m.t === 'pen' || Math.max(b.w, b.h) * scale(s) > 4) { snap(s); marks(s).push(m); touch(); }

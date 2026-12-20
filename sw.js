@@ -6,7 +6,7 @@
  * 使い方：アプリのフォルダ（index.html と同じ所）にコピーして、PREFIX・CACHE・FILES を直す
  */
 var PREFIX = 'kijutsu-drill-';                // ★ アプリごとに違う名前（同じアドレスのほかのアプリと重ねない・あとで変えない）
-var CACHE = PREFIX + 'v1.7.1';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
+var CACHE = PREFIX + 'v1.7.2';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
 var FILES = ['./', 'index.html', 'style.css', 'boot.js', 'img.js', 'cad.js', 'backup.js', 'app.js', 'auto-update.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', function (e) {
