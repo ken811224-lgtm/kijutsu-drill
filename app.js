@@ -1,5 +1,5 @@
 'use strict';
-const VER = '1.7.2';
+const VER = '1.8.0';
 const $ = s => document.querySelector(s), D = window.DRILL;
 const el = (t, o, ...c) => { const e = document.createElement(t); Object.assign(e, o || {}); e.append(...c); return e; };
 if (!D) { document.body.textContent = '問題データ.js が見つかりません。記述ドリル.html と同じフォルダに置いてください。'; throw new Error('no data'); }
@@ -77,7 +77,7 @@ function showClock() {
 }
 function setRun(on) { tick(); running = on && !!A; lastTick = Date.now(); drawHead(); touch(); }
 function drawHead() {
-  for (const i of ['#clock', '#bRun', '#views']) $(i).style.display = A ? '' : 'none';
+  for (const i of ['#clock', '#bRun', '#views', '#res']) $(i).style.display = A ? '' : 'none';
   $('#tools').style.display = A && SET.open.includes(1) ? '' : 'none';
   if (!A) { $('#ttl').textContent = ''; $('#saved').textContent = ''; return; }
   $('#ttl').textContent = Q.name + '　' + A.no + '回目';
@@ -85,6 +85,7 @@ function drawHead() {
   $('#views').replaceChildren(
     ...[1, 2, 3, 4].map(p => { const on = SET.open.includes(p), b = el('button', { className: on ? 'on' : '', title: '開く・閉じる（Alt＋' + p + '）', onclick: () => toggle(p) }, NAMES[p]); b.setAttribute('aria-pressed', on); return b; }),
     el('button', { title: '左右の幅を半分ずつに戻す', onclick: () => { delete SET.ratio[opened().join('')]; saveSet(); layout(); } }, '⇔ 半分ずつ'));
+  $('#res').replaceChildren('採点 ', ...resBtns(A, v => { A.res = v; touch(); drawHead(); }));
   showClock();
 }
 $('#bRun').onclick = () => setRun(!running);
@@ -412,30 +413,45 @@ $('#free').oninput = () => { A.ans.free = $('#free').value; touch(); };
 /* ---------- 問題を選ぶ・履歴 ---------- */
 const day = t => { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + '（' + '日月火水木金土'[d.getDay()] + '）' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
 const BOOKS = D.groups.map(([n, b]) => [n, x => b.includes(x.book)]);   // 一覧の上のボタン。名前と本は 問題データ.js
+/* 正解・不正解は自分で付ける（a.res ＝ 'o'・'x'・まだなら無し）。正答率＝○ ÷（○＋×） */
+const resBtns = (a, set) => [['o', '○', '正解'], ['x', '×', '不正解']].map(([v, t, n]) => { const b = el('button', { className: 'res ' + v + (a.res === v ? ' on' : ''), title: n + '（もう一度押すと取り消し）', onclick: () => set(a.res === v ? undefined : v) }, t); b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', a.res === v); return b; });
+// 問題の一覧の表。行を押すとその問題の記録が下に出る。［▶ 解く］ですぐ始まる
+function qTable(qs, q, all) {
+  const by = {}, c = (...x) => el('td', { className: 'n' }, ...x); for (const a of all) (by[a.q] = by[a.q] || []).push(a);
+  const tb = el('tbody', {}, ...qs.map(x => {
+    const l = by[x.id] || [], o = l.filter(a => a.res === 'o').length, m = o + l.filter(a => a.res === 'x').length, z = l[l.length - 1];
+    return el('tr', { className: x === q ? 'on' : '', onclick: () => { SET.q = x.id; saveSet(); home(); } },
+      c(el('button', { title: 'まっさらな問題で始める', onclick: e => { e.stopPropagation(); SET.q = x.id; start(x, Math.max(0, ...l.map(a => a.no)) + 1); } }, '▶ 解く')),
+      el('td', {}, x.name), c(l.length ? l.length + ' 回' : '－'), c(m ? Math.round(o / m * 100) + '％（' + o + '／' + m + '）' : '－'),
+      el('td', { className: 'n ' + (z && z.res || '') }, z && z.res ? (z.res === 'o' ? '○' : '×') : '－'), c(z ? day(z.start).replace(/ ?\d+:\d+$/, '') : '－'));
+  }));
+  return el('div', { className: 'ql' }, el('table', {}, el('thead', {}, el('tr', {}, ...['', '問題', '解いた回数', '正答率（○／採点した回）', '前回', '最後に解いた日'].map(t => el('th', {}, t)))), tb));
+}
 async function home() {
   closeText();
   if (A) { tick(); running = false; await flush(); if (dirty && !confirm('まだ保存できていない書き込みがあります。このまま一覧へ移ると消えます。移りますか？')) { drawHead(); return; } }
   A = Q = null; dirty = tdirty = stuck = false;
   if (window.AutoUpdate) AutoUpdate.idle();   // 公開版：解いている間に届いた新しい版は、ここで入れかわる
   const all = await allAttempts(), q = D.qs.find(x => x.id === SET.q) || D.qs[0], mine = all.filter(a => a.q === q.id), no = Math.max(0, ...mine.map(a => a.no)) + 1;
-  const tb = el('table', {}, el('tr', {}, ...['', '回', 'はじめた日時', '時間', '書いた答え（はじめの方）', ''].map(t => el('th', {}, t))));
+  const tb = el('table', {}, el('tr', {}, ...['', '回', '結果', 'はじめた日時', '時間', '書いた答え（はじめの方）', ''].map(t => el('th', {}, t))));
   const n = (...c) => el('td', { className: 'n' }, ...c);
   for (const a of mine.slice().reverse()) tb.append(el('tr', {},
-    n(el('button', { onclick: () => openAttempt(a) }, '開く')), n(a.no + '回目'), n(day(a.start)), n(hms(a.ms)),
+    n(el('button', { onclick: () => openAttempt(a) }, '開く')), n(a.no + '回目'), n(...resBtns(a, async v => { try { await put(Object.assign(a, { res: v })); } catch (e) { alert('記録できませんでした：' + e.message); } home(); })), n(day(a.start)), n(hms(a.ms)),
     el('td', {}, textOf(a).replace(/\s+/g, ' ').slice(0, 80)),
     n(el('button', { onclick: async () => { if (!confirm(q.name + ' の ' + a.no + '回目（' + day(a.start) + '）の答え・書き込みを消します。元に戻せません。消しますか？')) return; await write(st => st.delete(a.id)); Backup.gone(a.id); home(); } }, '🗑 消す'))));
   const g = Backup.url() ? [el('button', { onclick: () => Backup.send() }, '☁ 今すぐ Google に控える'), el('button', { onclick: () => Backup.pull() }, '☁ Google から戻す')] : [];
   const sf = $('#sfMount') || el('span', { id: 'sfMount' }), inp = el('input', { type: 'file', accept: '.json', hidden: true, onchange: () => inp.files[0] && restoreFile(inp.files[0]) });
+  const book = BOOKS.findIndex(([, f]) => f(q)), list = qTable(D.qs.filter(BOOKS[book][1]), q, all), old = $('.ql'), top = old && +old.dataset.b === book && old.clientHeight ? old.scrollTop : -1; list.dataset.b = book;
   $('#home .in').replaceChildren(el('h1', {}, '記述ドリル'),
     el('div', { className: 'bk' }, ...BOOKS.map(([n, f]) => el('button', { className: f(q) ? 'on' : '', onclick: () => { const l = all.filter(a => f(D.qs.find(x => x.id === a.q) || {})).pop(); SET.q = l ? l.q : D.qs.find(f).id; saveSet(); home(); } }, n))),
-    el('div', { className: 'qs' + (q.book.startsWith('aka') ? ' many' : '') }, ...D.qs.filter(BOOKS.find(([, f]) => f(q))[1]).map(x => { const k = all.filter(a => a.q === x.id).length; return el('button', { className: x === q ? 'on' : '', onclick: () => { SET.q = x.id; saveSet(); home(); } }, el('b', {}, x.name), el('small', {}, k ? k + ' 回解いた' : 'まだ解いていない')); })),
-    el('button', { id: 'bNew', className: 'main', onclick: () => start(q, no) }, '▶ ' + no + '回目をはじめる（まっさらな問題で）'),
+    list,
+    el('button', { id: 'bNew', className: 'main', onclick: () => start(q, no) }, '▶ ' + no + '回目をはじめる（まっさらな問題で）'), el('b', { className: 'qn' }, q.name),
     mine.length ? tb : el('p', { className: 'note' }, 'この問題の記録はまだありません。'),
     el('p', { className: 'note' }, '記録は、このパソコンのブラウザの中に自動で残ります。' + (Backup.url() ? 'Google スプレッドシート「記述ドリルの記録」にも、2 分ごとと一覧に戻ったときに自動で控えます。' : '')),
     el('div', { className: 'file' }, ...g, el('span', { id: 'bk', className: 'note' }, Backup.msg())), el('p', { className: 'note' }, 'ファイルで控えるとき：'),
     el('div', { className: 'file' }, sf, el('button', { onclick: backup }, '💾 ぜんぶの記録を控えに保存'), el('button', { onclick: () => inp.click() }, '📂 控えを読み込む'), inp, el('span', { className: 'note' }, '版 ' + VER)));
   $('#home').classList.add('show'); drawHead(); Backup.send();
-  const on = $('.qs.many .on'); if (on) on.parentNode.scrollTop = on.offsetTop - on.parentNode.clientHeight / 2;
+  const on = $('.ql tr.on'); list.scrollTop = top >= 0 ? top : on.offsetTop - list.clientHeight / 2;   // 行を押しただけなら、表は動かさない
 }
 async function start(q, no) {
   const n = Date.now();
