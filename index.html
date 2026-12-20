@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>記述ドリル</title>
+<link rel="stylesheet" href="style.css">
+<!--@@印の道具 ここから-->
+<script>
+/* 共通部品 HTML_印の道具 1.2（2026-12-12：1.1 SVG で描くツール用の svg()、1.2 定規の真ん中はいつもつまめる）
+   画像に印を付ける HTML ツールに、どれも同じ形で入れる道具：
+   ・📏 定規：画像の上に出す動かせる定規。縁の近くからペン・蛍光ペン・線・矢印を引くと、縁に沿ってまっすぐ
+   ・🧽 消しゴム：なぞった所にかかった印を、1 つずつ丸ごと消す（画像そのものは消えない）
+   ・■ 中を塗る：丸・四角の中を、枠と同じ色で塗る（印に f:1 を付ける。描くのはツールの drawMark）
+   座標はすべて「画像の点（px）」。sc は 画面の点 ÷ 画像の点（画面で 10 点＝画像で 10/sc 点）。 */
+(function () {
+  'use strict';
+  const D2R = Math.PI / 180;
+
+  /* ---------- 定規 ---------- */
+  function Ruler() {
+    this.on = false; this.x = 0; this.y = 0; this.a = 0; this.len = 600; this.h = 60; this.drag = null;
+  }
+  // 画像の大きさに合わせて真ん中に置く（開くたびに呼ぶ。角度は前のまま）
+  Ruler.prototype.place = function (W, H) {
+    this.len = Math.round(Math.min(W, H * 2) * 0.7); this.h = Math.max(24, Math.round(Math.max(W, H) / 18));
+    this.x = W / 2; this.y = H / 2;
+  };
+  Ruler.prototype.toLocal = function (p) {   // 定規の真ん中が 0、長さの向きが u、幅の向きが v
+    const c = Math.cos(this.a * D2R), s = Math.sin(this.a * D2R), dx = p.x - this.x, dy = p.y - this.y;
+    return { u: dx * c + dy * s, v: -dx * s + dy * c };
+  };
+  Ruler.prototype.toImg = function (u, v) {
+    const c = Math.cos(this.a * D2R), s = Math.sin(this.a * D2R);
+    return { x: this.x + u * c - v * s, y: this.y + u * s + v * c };
+  };
+  Ruler.prototype.rotPt = function (sc) { return this.toImg(this.len / 2 + 16 / sc, 0); };
+  // 'rot'（回す丸）・'body'（つまんで動かす）・null
+  Ruler.prototype.hit = function (p, sc) {
+    if (!this.on) return null;
+    const r = this.rotPt(sc); if (Math.hypot(p.x - r.x, p.y - r.y) <= 14 / sc) return 'rot';
+    const l = this.toLocal(p), t = this.tin(sc);
+    return Math.abs(l.u) <= this.len / 2 && Math.abs(l.v) <= this.h / 2 - t ? 'body' : null;
+  };
+  // 縁から内側の「縁から描く」幅：画面で 12 点まで。ただし定規の幅の 3 割まで（真ん中はいつも「つまんで動かす」所）
+  Ruler.prototype.tin = function (sc) { return Math.min(12 / sc, this.h * 0.3); };
+  // 縁の近く（外側は画面で 12 点まで・内側は tin まで）なら、どちらの縁か（-1＝上・1＝下）
+  Ruler.prototype.snap = function (p, sc) {
+    if (!this.on) return null;
+    const l = this.toLocal(p), to = 12 / sc, ti = this.tin(sc), hh = this.h / 2;
+    if (Math.abs(l.u) > this.len / 2 + to) return null;
+    if (l.v >= -hh - to && l.v <= -hh + ti) return -1;
+    if (l.v <= hh + to && l.v >= hh - ti) return 1;
+    return null;
+  };
+  // その縁の線の上へ寄せた点（線の太さの半分だけ外へ出すと、縁にぴったり付く）
+  Ruler.prototype.project = function (p, edge, lw) {
+    const l = this.toLocal(p);
+    return this.toImg(l.u, edge * (this.h / 2 + (lw || 0) / 2));
+  };
+  Ruler.prototype.startDrag = function (p, mode) { this.drag = { mode, ox: p.x - this.x, oy: p.y - this.y }; };
+  Ruler.prototype.moveDrag = function (p, shift) {
+    const d = this.drag; if (!d) return false;
+    if (d.mode === 'body') { this.x = p.x - d.ox; this.y = p.y - d.oy; }
+    else {
+      let a = Math.atan2(p.y - this.y, p.x - this.x) / D2R;
+      a = shift ? Math.round(a / 15) * 15 : Math.round(a);
+      this.a = ((a % 360) + 360) % 360;
+    }
+    return true;
+  };
+  Ruler.prototype.endDrag = function () { const had = !!this.drag; this.drag = null; return had; };
+  // 定規の上でホイール：1° ずつ（Shift で 15° ずつ）回す
+  Ruler.prototype.wheel = function (p, dy, shift, sc) {
+    if (!this.hit(p, sc)) return false;
+    const st = shift ? 15 : 1; let a = this.a + (dy > 0 ? st : -st);
+    if (shift) a = Math.round(a / 15) * 15;
+    this.a = ((a % 360) + 360) % 360; return true;
+  };
+  // 画面に出すだけ（保存する画像には入らない）。目盛りは画面の見やすさで、数字は 10 目盛りごとの点（px）
+  Ruler.prototype.draw = function (g, sc) {
+    if (!this.on) return;
+    const u = 1 / sc, L = this.len, H = this.h;
+    g.save();
+    g.translate(this.x, this.y); g.rotate(this.a * D2R);
+    g.fillStyle = 'rgba(255,248,214,.78)'; g.strokeStyle = 'rgba(120,90,0,.9)'; g.lineWidth = 1.5 * u;
+    g.fillRect(-L / 2, -H / 2, L, H); g.strokeRect(-L / 2, -H / 2, L, H);
+    // 目盛り：画面で 8 点以上あく、1・2・5 × 10^n の間隔
+    let step = 1; const want = 8 * u;
+    for (const m of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) { if (m >= want) { step = m; break; } }
+    g.strokeStyle = 'rgba(60,40,0,.9)'; g.lineWidth = 1 * u; g.fillStyle = 'rgba(60,40,0,.95)';
+    g.font = (10 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0, v = 0; v <= L + 0.01; i++, v = i * step) {
+      const x = -L / 2 + v, big = i % 10 === 0, mid = i % 5 === 0, tl = (big ? 14 : mid ? 10 : 6) * u;
+      g.beginPath(); g.moveTo(x, -H / 2); g.lineTo(x, -H / 2 + tl); g.moveTo(x, H / 2); g.lineTo(x, H / 2 - tl); g.stroke();
+      if (big && H * sc >= 40 && i > 0 && v < L - 20 * u) g.fillText(String(Math.round(v)), x, 0);
+    }
+    g.textAlign = 'left'; g.font = 'bold ' + (11 * u) + 'px sans-serif';
+    if (H * sc >= 40) g.fillText(Math.round(this.a) + '°', -L / 2 + 6 * u, 0);
+    g.restore();
+    // 回す丸
+    const r = this.rotPt(sc);
+    g.save(); g.beginPath(); g.arc(r.x, r.y, 11 * u, 0, Math.PI * 2);
+    g.fillStyle = '#1f6fbf'; g.fill(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.stroke();
+    g.fillStyle = '#fff'; g.font = 'bold ' + (14 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('↻', r.x, r.y + u);
+    g.restore();
+  };
+
+  // SVG で描くツール用（同じ座標の <g> の中に入れる文字列）。fmt は目盛りの数字の書き方（例 v => v / 1000 + 'm'）
+  Ruler.prototype.svg = function (sc, fmt) {
+    if (!this.on) return '';
+    const u = 1 / sc, L = this.len, H = this.h, f = n => Math.round(n * 100) / 100;
+    let step = 1; const want = 8 * u;
+    for (const m of [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]) { if (m >= want) { step = m; break; } }
+    let s = '<g class="mt-ruler" pointer-events="none" transform="translate(' + f(this.x) + ' ' + f(this.y) + ') rotate(' + f(this.a) + ')">' +
+      '<rect x="' + f(-L / 2) + '" y="' + f(-H / 2) + '" width="' + f(L) + '" height="' + f(H) + '" fill="rgba(255,248,214,.78)" stroke="rgba(120,90,0,.9)" stroke-width="' + f(1.5 * u) + '"/>';
+    let d = '', tx = '';
+    for (let i = 0, v = 0; v <= L + 1e-6; i++, v = i * step) {
+      const x = f(-L / 2 + v), big = i % 10 === 0, mid = i % 5 === 0, tl = (big ? 14 : mid ? 10 : 6) * u;
+      d += 'M' + x + ' ' + f(-H / 2) + 'v' + f(tl) + 'M' + x + ' ' + f(H / 2) + 'v' + f(-tl);
+      if (big && H * sc >= 40 && i > 0 && v < L - 20 * u) tx += '<text x="' + x + '" y="0" font-size="' + f(10 * u) + '" text-anchor="middle" dominant-baseline="middle" fill="#3c2800">' + (fmt ? fmt(Math.round(v * 1000) / 1000) : Math.round(v)) + '</text>';
+    }
+    s += '<path d="' + d + '" stroke="rgba(60,40,0,.9)" stroke-width="' + f(u) + '" fill="none"/>' + tx;
+    if (H * sc >= 40) s += '<text x="' + f(-L / 2 + 6 * u) + '" y="0" font-size="' + f(11 * u) + '" font-weight="bold" dominant-baseline="middle" fill="#3c2800">' + Math.round(this.a) + '°</text>';
+    s += '</g>';
+    const r = this.rotPt(sc);
+    s += '<g class="mt-ruler" pointer-events="none"><circle cx="' + f(r.x) + '" cy="' + f(r.y) + '" r="' + f(11 * u) + '" fill="#1f6fbf" stroke="#fff" stroke-width="' + f(2 * u) + '"/>' +
+      '<text x="' + f(r.x) + '" y="' + f(r.y + u) + '" font-size="' + f(14 * u) + '" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#fff">↻</text></g>';
+    return s;
+  };
+
+  /* ---------- 消しゴム：その点に印がかかっているか ----------
+     印の形：pen・hl は pts:[[x,y]...]、line・arrow は x1,y1,x2,y2、rect・oval は箱（f:1 なら中まで）、ほかは箱で判定。
+     box(m) は、ツールの「印の箱」を返す関数（{x,y,w,h}） */
+  function segDist(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / L)) : 0;
+    return Math.hypot(p.x - (a[0] + t * dx), p.y - (a[1] + t * dy));
+  }
+  function eraseHit(m, p, tol, box) {
+    const w = (m.lw || 0) / 2 + tol;
+    if (m.pts) { for (let i = 0; i < m.pts.length; i++) if (segDist(p, m.pts[i], m.pts[Math.min(i + 1, m.pts.length - 1)]) <= w) return true; return false; }
+    if (m.t === 'line' || m.t === 'arrow') return segDist(p, [m.x1, m.y1], [m.x2, m.y2]) <= w;
+    const b = box(m);
+    if (m.t === 'rect') {
+      if (p.x < b.x - w || p.x > b.x + b.w + w || p.y < b.y - w || p.y > b.y + b.h + w) return false;
+      if (m.f) return true;
+      return Math.abs(p.x - b.x) <= w || Math.abs(p.x - b.x - b.w) <= w || Math.abs(p.y - b.y) <= w || Math.abs(p.y - b.y - b.h) <= w;
+    }
+    if (m.t === 'oval') {
+      const rx = Math.max(1, b.w / 2), ry = Math.max(1, b.h / 2), nx = (p.x - b.x - rx) / rx, ny = (p.y - b.y - ry) / ry, d = Math.sqrt(nx * nx + ny * ny);
+      return m.f ? d <= 1 + w / Math.min(rx, ry) : Math.abs(d - 1) * Math.min(rx, ry) <= w;
+    }
+    return p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol;
+  }
+  // なぞった点にかかった印を消す。消したら true（元に戻す用の控えは、ツールが最初の 1 回だけ取る）
+  function erase(marks, p, tol, box, before) {
+    let gone = false;
+    for (let i = marks.length - 1; i >= 0; i--) if (eraseHit(marks[i], p, tol, box)) { if (!gone && before) before(); marks.splice(i, 1); gone = true; }
+    return gone;
+  }
+  // 消しゴムのマウスの形（丸）
+  const ERASER_CURSOR = 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="9" fill="rgba(255,255,255,.5)" stroke="#000" stroke-width="1.5"/></svg>') + '") 12 12, crosshair';
+
+  window.MarkTools = { VER: '1.2', Ruler, eraseHit, erase, segDist, ERASER_CURSOR };
+})();
+</script>
+<!--@@印の道具 ここまで-->
+<!--@@保存先フォルダ ここから-->
+<script>
+/* 共通部品 HTML_保存先フォルダ 1.0（C:\work\共通部品\HTML_保存先フォルダ）
+   HTML ツールで保存するファイルを、決めておいたフォルダへ入れる（ダウンロードフォルダにばらばらにたまらない）。
+   - ［📁 保存先］ボタンでフォルダを選ぶ。選んだフォルダはブラウザの中（IndexedDB「HtmlSaveFolder」）にツールごとに覚える
+   - ブラウザを開き直すと、ボタンが橙色（押してつなぐ）になる → 1 回押して「許可」（ブラウザの決まり）
+   - 同じ名前のファイルがあれば上書きせず _2・_3 … を付ける
+   - フォルダに書けない・選べないブラウザのときは、今までどおりダウンロード
+   使い方：
+     SaveFolder.init({ app: '017_部署図隊形図', id: 'bushozu', mount: '#ボタンを入れる所', className: 'そのツールのボタンの class' });
+     SaveFolder.save(Blob か 文字 か dataURL, 'ファイル名.html' [, 'text/html']);   // Promise（'folder' か 'download'）
+*/
+window.SaveFolder = (function () {
+  'use strict';
+  var S = { app: 'html', id: 'html_tool', dir: null, ok: false, btn: null, can: typeof window.showDirectoryPicker === 'function' };
+
+  function openDB() {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open('HtmlSaveFolder', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('kv'); };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function kv(mode, fn) {
+    return openDB().then(function (d) {
+      return new Promise(function (res, rej) {
+        var tx = d.transaction('kv', mode), q = fn(tx.objectStore('kv'));
+        tx.oncomplete = function () { d.close(); res(q && q.result); };
+        tx.onerror = function () { d.close(); rej(tx.error); };
+      });
+    });
+  }
+  function addCss() {
+    if (document.getElementById('sfCss')) return;
+    var st = document.createElement('style'); st.id = 'sfCss';
+    st.textContent =
+      '.sf-btn{font:inherit;font-size:12px;padding:4px 9px;border:1px solid #94a3b8;border-radius:4px;background:#f1f5f9;color:#1e293b;cursor:pointer;' +
+      'max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}' +
+      '.sf-btn.sf-set{background:#0f766e !important;border-color:#115e59 !important;color:#fff !important}' +
+      '.sf-btn.sf-need{background:#b45309 !important;border-color:#92400e !important;color:#fff !important}' +
+      '.sf-btn.sf-float{position:fixed;left:8px;bottom:8px;z-index:9998;opacity:.85}' +
+      '.sf-toast{position:fixed;right:16px;bottom:16px;z-index:99999;background:#0f172a;color:#fff;padding:10px 14px;border-radius:6px;' +
+      'font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.3);max-width:70vw;display:none}' +
+      '@media print{.sf-btn,.sf-toast{display:none !important}}';
+    document.head.appendChild(st);
+  }
+  function show() {
+    var b = S.btn; if (!b) return;
+    b.classList.remove('sf-set', 'sf-need');
+    if (!S.dir) { b.textContent = '📁 保存先：未設定'; b.title = '保存するファイルを入れるフォルダを決める（決めていないときはダウンロードフォルダ）'; return; }
+    if (S.ok) { b.textContent = '📁 保存先：' + S.dir.name; b.classList.add('sf-set'); b.title = '保存は「' + S.dir.name + '」に入ります。押すと保存先を変えられます'; }
+    else { b.textContent = '📁 保存先：' + S.dir.name + '（押してつなぐ）'; b.classList.add('sf-need'); b.title = 'ブラウザを開き直したので、もう一度ここを押して「許可」してください'; }
+  }
+  var toastTimer = null;
+  function toast(msg) {
+    var t = document.getElementById('sfToast');
+    if (!t) { t = document.createElement('div'); t.id = 'sfToast'; t.className = 'sf-toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.style.display = 'none'; }, 5000);
+  }
+  async function ask(d) {   // 許可があるか見て、なければ聞く（ボタンを押した直後だけ聞ける）
+    var p = await d.queryPermission({ mode: 'readwrite' });
+    if (p !== 'granted') p = await d.requestPermission({ mode: 'readwrite' });
+    return p === 'granted';
+  }
+  async function pick() {
+    if (!S.can) { alert('このブラウザでは保存先フォルダを決められません。今までどおりダウンロードフォルダに保存します。\n（Edge か Chrome で開くと使えます）'); return; }
+    try {
+      if (S.dir && !S.ok && await ask(S.dir)) { S.ok = true; show(); toast('「' + S.dir.name + '」に保存します'); return; }
+      var d = await window.showDirectoryPicker({ id: S.id, mode: 'readwrite' });
+      if (!(await ask(d))) { alert('このフォルダに保存することが許されませんでした。'); return; }
+      S.dir = d; S.ok = true;
+      await kv('readwrite', function (st) { return st.put(d, S.app); });
+      show();
+      toast('これからの保存は「' + d.name + '」に入ります');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      alert('保存先を決められませんでした：' + ((e && e.message) || e) + '\n今までどおりダウンロードフォルダに保存します。');
+    }
+  }
+  async function load() {
+    if (S.can) {
+      try {
+        var d = await kv('readonly', function (st) { return st.get(S.app); });
+        if (d) { S.dir = d; S.ok = (await d.queryPermission({ mode: 'readwrite' })) === 'granted'; }
+      } catch (e) {}
+    }
+    show();
+  }
+  function toBlob(x, type) {
+    if (x instanceof Blob) return x;
+    if (typeof x === 'string' && x.slice(0, 5) === 'data:') {
+      var i = x.indexOf(','), head = x.slice(5, i), body = x.slice(i + 1);
+      var mime = head.split(';')[0] || 'application/octet-stream';
+      if (/;base64/i.test(head)) {
+        var bin = atob(body), u = new Uint8Array(bin.length);
+        for (var k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+        return new Blob([u], { type: mime });
+      }
+      return new Blob([decodeURIComponent(body)], { type: mime });
+    }
+    return new Blob([x], { type: type || 'text/plain;charset=utf-8' });
+  }
+  function download(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  async function save(x, name, type) {
+    var blob = toBlob(x, type);
+    name = String(name || 'ファイル').replace(/[\\/:*?"<>|]/g, '_');
+    if (S.dir) {
+      try {
+        if (!S.ok) S.ok = await ask(S.dir);
+        show();
+        if (S.ok) {
+          var fname = name, dot = name.lastIndexOf('.');
+          if (dot < 1) dot = name.length;
+          for (var n = 2; n < 1000; n++) {   // 同じ名前があれば上書きせず _2・_3 … を付ける
+            try { await S.dir.getFileHandle(fname); } catch (e) { break; }
+            fname = name.slice(0, dot) + '_' + n + name.slice(dot);
+          }
+          var w = await (await S.dir.getFileHandle(fname, { create: true })).createWritable();
+          await w.write(blob); await w.close();
+          toast('「' + S.dir.name + '」に保存しました：' + fname);
+          return 'folder';
+        }
+      } catch (e) {
+        S.ok = false; show();
+        alert('保存先フォルダ「' + S.dir.name + '」に書けませんでした（' + ((e && e.message) || e) + '）。\nかわりにダウンロードフォルダに保存します。\n［📁 保存先］を押してつなぎ直してください。');
+      }
+    }
+    download(blob, name);
+    return 'download';
+  }
+  function init(o) {
+    o = o || {};
+    S.app = o.app || document.title || 'html';
+    S.id = String(o.id || 'html_tool').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 32);
+    var go = function () {
+      // ページ丸ごとを保存するツールでは、前のボタン・お知らせが残っていることがあるので消してから
+      Array.prototype.forEach.call(document.querySelectorAll('.sf-btn, #sfToast'), function (x) { x.remove(); });
+      addCss();
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'sf-btn' + (o.className ? ' ' + o.className : '');
+      b.addEventListener('click', pick);
+      var m = typeof o.mount === 'string' ? document.querySelector(o.mount) : o.mount;
+      if (m) { if (o.prepend) m.insertBefore(b, m.firstChild); else m.appendChild(b); }
+      else { b.classList.add('sf-float'); document.body.appendChild(b); }
+      S.btn = b; show(); load();
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  }
+  return { init: init, save: save, download: download, toast: toast };
+})();
+</script>
+<!--@@保存先フォルダ ここまで-->
+</head>
+<body>
+<div class="bar" id="top">
+  <button id="bHome">📚 問題・履歴</button>
+  <b id="ttl"></b>
+  <span id="views"></span>
+  <span class="sp"></span>
+  <span id="saved"></span>
+  <span id="clock">0:00</span>
+  <button id="bRun"></button>
+</div>
+<div class="bar" id="tools"></div>
+<div id="main">
+  <section class="pane" id="p1"><div class="ph"><b>① 問題</b><span class="sp"></span><span class="zm"></span></div><div class="chips"></div><div class="sc"></div></section>
+  <section class="pane" id="p2"><div class="ph"><b>② 答案構成用紙</b><button id="bWide" title="②だけを画面いっぱいに。もう一度で①と並べる">⛶ 広げる</button><span class="sp"></span><span class="zm"></span></div><div class="row"><div id="pal"></div><div class="sc"></div></div></section>
+  <section class="pane" id="p3"><div class="ph"><b>③ 解答用紙</b><span class="sp"></span><span class="zm"></span></div><div class="sc"><div id="sheet"><textarea id="free" spellcheck="false" aria-label="解答"></textarea></div></div></section>
+  <section class="pane" id="p4"><div class="ph"><b>④ 解答・解説</b><span id="k4"></span><span class="sp"></span><span class="zm"></span></div><div class="chips"></div><div class="sc"></div></section>
+  <div id="split"></div>
+  <div id="empty">上の ①～④ を押すと画面が開きます</div>
+  <div id="home"><div class="in"></div></div>
+</div>
+<script src="auto-update.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>
