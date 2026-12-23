@@ -27,7 +27,7 @@
       if (!d || first) { say('Google から問題の一覧を受け取っています…'); d = await getData(c); localStorage.setItem(KD, JSON.stringify(d)); }
       localStorage.setItem(K, JSON.stringify(c));
       Object.assign(window, { DRILL: d, DRILL_GAS: c.g, DRILL_IMG: c.i, DRILL_WEB: true });
-      for (const s of ['img.js', 'cad.js', 'backup.js', 'app.js']) await script(s);
+      for (const s of ['img.js', 'common.js', 'backup.js', 'app.js']) await script(s);
     } catch (e) { say('開けませんでした：' + (e instanceof TypeError ? 'インターネットか Google につながりません' : e.message), button('もう一度', () => location.reload())); return; }
     if (first) { if (c.g) Backup.pull(true); return; }
     if (had) getData(c).then(n => { const t = JSON.stringify(n); if (t !== localStorage.getItem(KD)) { localStorage.setItem(KD, t); if (!inUse()) location.reload(); } }).catch(() => { /* 圏外など。しまってある一覧で続ける */ });

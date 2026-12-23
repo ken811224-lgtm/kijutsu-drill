@@ -6,8 +6,8 @@
  * 使い方：アプリのフォルダ（index.html と同じ所）にコピーして、PREFIX・CACHE・FILES を直す
  */
 var PREFIX = 'kijutsu-drill-';                // ★ アプリごとに違う名前（同じアドレスのほかのアプリと重ねない・あとで変えない）
-var CACHE = PREFIX + 'v1.8.0';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
-var FILES = ['./', 'index.html', 'style.css', 'boot.js', 'img.js', 'cad.js', 'backup.js', 'app.js', 'auto-update.js', 'manifest.json', 'icon.svg'];
+var CACHE = PREFIX + 'v1.9.0';        // ★ 版を上げるたびに変える（app.js の APP_VERSION とそろえる）
+var FILES = ['./', 'index.html', 'style.css', 'boot.js', 'img.js', 'common.js', 'backup.js', 'app.js', 'zu.html', 'cad.js', 'zu.js', 'auto-update.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', function (e) {
   // cache: 'reload' … ブラウザの一時保存（古い版のこともある）を使わず、公開先から取り直す
@@ -34,7 +34,7 @@ self.addEventListener('fetch', function (e) {
     caches.match(req, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;
       return fetch(req).catch(function () {
-        if (req.mode === 'navigate') return caches.match('index.html');
+        if (req.mode === 'navigate') return caches.match(/zu\.html$/.test(url.pathname) ? 'zu.html' : 'index.html');
         return new Response('', { status: 504 });
       });
     })
